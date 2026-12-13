@@ -14,7 +14,7 @@
 
     <groupId>ai.firefly.plugin</groupId>
     <artifactId>cli-plugin</artifactId>
-    <version>1.0.1-SNAPSHOT</version>
+    <version>1.0.1</version>
     <packaging>jar</packaging>
 
     <name>Firefly CLI Plugin</name>
