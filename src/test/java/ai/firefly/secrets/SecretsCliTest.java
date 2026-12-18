@@ -22,7 +22,8 @@ class SecretsCliTest {
     private static Result run(String stdin, MasterKeyResolver keys, String... args) throws Exception {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream();
              ByteArrayOutputStream err = new ByteArrayOutputStream();
-             BufferedReader in = new BufferedReader(new StringReader(stdin));
+             StringReader source = new StringReader(stdin);
+             BufferedReader in = new BufferedReader(source);
              PrintStream outStream = new PrintStream(out, true);
              PrintStream errStream = new PrintStream(err, true)) {
             int code = SecretsCli.run(args, in, outStream, errStream, keys);
