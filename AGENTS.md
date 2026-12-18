@@ -327,6 +327,35 @@ The TUI runs in your browser via xterm.js connected to the server-side `cli-plug
 
 ---
 
+## Postman Collections from Tests
+
+`@PostmanTests` (`src/test/java/ai/firefly/testdoc/postman/`) on a test class turns each `@Test` into a
+Postman v2.1 folder (suite → test → requests). `PostmanCollectionExtension` is auto-detected like the
+screenshot extension; `PostmanContextCustomizerFactory` (`src/test/resources/META-INF/spring.factories`)
+adds `PostmanRecordingFilter` first in the chain of every Spring web test context, so `@SpringBootTest`
+(any web environment) needs no wiring. Standalone MockMvc must add `.addFilters(new PostmanRecordingFilter())`.
+
+- **Captured**: method, `{{baseUrl}}` URL + query, request headers (transport noise dropped, bearer tokens
+  replaced by `{{accessToken}}`), pretty JSON request body, the response as a saved example.
+- **Assertions**: `pm.test` for status, content type and every JSON leaf (≤25) the test observed; volatile
+  fields (`*token`, `*secret`, `*_at`, `id`, timestamps…) are asserted by type. A response carrying
+  `access_token` sets the `accessToken` collection variable so later requests replay authenticated.
+- **Output**: `target/postman/<Suite>.postman_collection.json` + run-wide `firefly.postman_collection.json`.
+- **Limits**: assumes sequential tests (global recorder, because `RANDOM_PORT` serves on other threads);
+  assertions come from observed responses, not from introspecting JUnit/MockMvc matchers.
+
+---
+
+## Logging, Observability, Security, Secrets (core)
+
+- **JSON logging**: `logging.structured.format.{console,file}=logstash`. MDC and SLF4J key/values become top-level JSON fields. `RequestIdFilter` sets/echoes `X-Request-Id` → MDC `requestId`.
+- **`@Logged`** (`ai.firefly.logging`): `LoggedAspect` logs `method.entry` / `method.exit` / `method.error` with `durationMs`; MDC `logged.invocationId` + `logged.method` during the call; sensitive-named args masked. Give records holding secrets a masking `toString()` (see `AuthController.TokenRequest`).
+- **Metrics**: actuator + Prometheus in core; `management.observations.annotations.enabled=true` makes `@Timed`/`@Observed` work on any bean. Core controllers carry `@Timed("firefly.api.*" / "firefly.page.*")`. Tests asserting on `/actuator/prometheus` need `@AutoConfigureMetrics` (Boot disables export in tests).
+- **JWT** (`ai.firefly.security`): stateless HS256 via Spring Security OAuth2 resource server. `firefly.security.{enabled,protected-paths,admin-paths,jwt.secret,jwt.issuer,jwt.ttl,users}`. Only `ROLE_*` authorities go into the token's `roles` claim (Security 7 adds `FACTOR_*` per login). CSRF is disabled because nothing trusts cookies/sessions. The `/ws/terminal` WebSocket is **not** behind JWT yet.
+- **Secrets** (`ai.firefly.secrets`): `EncryptedPropertiesEnvironmentPostProcessor` (registered in `META-INF/spring.factories`) decrypts the winning `ENC(v1:...)` value of every property (AES-256-GCM) into a top-precedence source; master key from `FIREFLY_MASTER_KEY` → `FIREFLY_MASTER_KEY_FILE` → `~/.firefly/master.key`. `SecretsCli` (`generate-key|encrypt|decrypt`, value on stdin) via `-Dloader.main=ai.firefly.secrets.SecretsCli`. `POST /api/secrets/encrypt` is ADMIN-only; there is no decrypt endpoint.
+
+---
+
 ## Directory Structure
 
 ```

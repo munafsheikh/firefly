@@ -1,5 +1,6 @@
 package ai.firefly.dashboard;
 
+import io.micrometer.core.annotation.Timed;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -10,6 +11,7 @@ import java.util.List;
 
 @Controller
 @RequiredArgsConstructor
+@Timed(value = "firefly.page.overview", description = "Overview page render latency", histogram = true)
 public class OverviewPageController {
 
     private final DashboardService dashboardService;
