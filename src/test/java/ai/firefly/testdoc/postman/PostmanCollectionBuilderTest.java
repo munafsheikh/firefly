@@ -18,7 +18,7 @@ class PostmanCollectionBuilderTest {
     private static RecordedExchange tokenCall() {
         return new RecordedExchange("POST", "/api/auth/token", "a=1&b",
                 List.of(Map.entry("Content-Type", "application/json"), Map.entry("Host", "localhost:1234"),
-                        Map.entry("Authorization", "Bearer eyJ.real.token")),
+                        Map.entry("Authorization", "Bearer abc")),
                 "application/json", utf8("{\"username\":\"admin\"}"),
                 200, List.of(Map.entry("Content-Type", "application/json")), "application/json",
                 utf8("{\"access_token\":\"abc\",\"expires_in\":3600,\"roles\":[\"ADMIN\"],\"ok\":true,\"none\":null}"));
@@ -43,13 +43,29 @@ class PostmanCollectionBuilderTest {
         assertThat(request.at("/url/query/1/key").asString()).isEqualTo("b");
         assertThat(request.at("/body/options/raw/language").asString()).isEqualTo("json");
         assertThat(request.at("/body/raw").asString()).contains("\"username\" : \"admin\"");
-        assertThat(request.at("/header").toString()).doesNotContain("Host").doesNotContain("eyJ")
+        assertThat(request.at("/header").toString()).doesNotContain("Host").doesNotContain("Bearer abc")
                 .contains("Bearer {{accessToken}}");
 
         JsonNode response = root.at("/item/0/item/0/item/0/response/0");
         assertThat(response.at("/code").asInt()).isEqualTo(200);
         assertThat(response.at("/body").asString()).contains("access_token");
         assertThat(root.at("/variable/0/key").asString()).isEqualTo("baseUrl");
+    }
+
+    @Test
+    void bearerValuesNeverIssuedStayVerbatim() {
+        var negative = new RecordedExchange("GET", "/api/auth/me", null,
+                List.of(Map.entry("Authorization", "Bearer not.a.jwt")), null, new byte[0],
+                401, List.of(), null, new byte[0]);
+        var records = Map.of("S", List.of(
+                new PostmanCollectionBuilder.TestRecord("S", "issue", "issue()", "PASS", List.of(tokenCall())),
+                new PostmanCollectionBuilder.TestRecord("S", "negative", "negative()", "PASS", List.of(negative))));
+
+        JsonNode root = PostmanCollectionBuilder.JSON.readTree(PostmanCollectionBuilder.toJson(
+                PostmanCollectionBuilder.collection("c", records)));
+
+        assertThat(root.at("/item/0/item/1/item/0/request/header/0/value").asString()).isEqualTo("Bearer not.a.jwt");
+        assertThat(PostmanCollectionBuilder.issuedTokens(records)).containsExactly("abc");
     }
 
     @Test

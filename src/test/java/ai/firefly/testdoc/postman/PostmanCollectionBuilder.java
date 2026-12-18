@@ -47,9 +47,10 @@ public final class PostmanCollectionBuilder {
                 + "Folder = suite, sub-folder = test, requests = HTTP calls the test made.");
         info.put("schema", SCHEMA);
 
+        Set<String> issued = issuedTokens(suites);
         List<Object> suiteFolders = new ArrayList<>();
         suites.forEach((suite, tests) -> suiteFolders.add(folder(suite, "Suite: " + suite,
-                tests.stream().map(PostmanCollectionBuilder::testFolder).toList())));
+                tests.stream().map(t -> testFolder(t, issued)).toList())));
 
         Map<String, Object> collection = new LinkedHashMap<>();
         collection.put("info", info);
@@ -64,14 +65,40 @@ public final class PostmanCollectionBuilder {
         return JSON.writeValueAsString(value);
     }
 
+    /**
+     * Bearer values handed out by a recorded {@code access_token} response. Only these are replaced
+     * by {@code {{accessToken}}}; any other bearer value (e.g. a deliberately invalid one in a
+     * negative test) is kept verbatim so the exported request still tests the same thing.
+     */
+    static Set<String> issuedTokens(Map<String, List<TestRecord>> suites) {
+        Set<String> tokens = new java.util.HashSet<>();
+        suites.values().forEach(tests -> tests.forEach(t -> t.exchanges().forEach(ex -> {
+            if (isJson(ex.responseContentType()) && ex.responseBody() != null && ex.responseBody().length > 0) {
+                try {
+                    JsonNode token = JSON.readTree(new String(ex.responseBody(), StandardCharsets.UTF_8)).get("access_token");
+                    if (token != null && token.isString()) {
+                        tokens.add(token.asString());
+                    }
+                } catch (RuntimeException notJson) {
+                    // no token here
+                }
+            }
+        })));
+        return tokens;
+    }
+
     static Map<String, Object> testFolder(TestRecord test) {
+        return testFolder(test, Set.of());
+    }
+
+    static Map<String, Object> testFolder(TestRecord test, Set<String> issuedTokens) {
         String description = "Suite: " + test.suite() + "\nTest: " + test.name()
                 + (test.displayName().equals(test.name() + "()") ? "" : "\nDisplay name: " + test.displayName())
                 + "\nOutcome: " + test.outcome()
                 + (test.exchanges().isEmpty() ? "\n(no HTTP calls recorded)" : "");
         List<Object> items = new ArrayList<>();
         for (int i = 0; i < test.exchanges().size(); i++) {
-            items.add(requestItem(test.exchanges().get(i), i + 1));
+            items.add(requestItem(test.exchanges().get(i), i + 1, issuedTokens));
         }
         return folder(test.name(), description, items);
     }
@@ -85,7 +112,11 @@ public final class PostmanCollectionBuilder {
     }
 
     static Map<String, Object> requestItem(RecordedExchange ex, int index) {
-        Map<String, Object> request = request(ex);
+        return requestItem(ex, index, Set.of());
+    }
+
+    static Map<String, Object> requestItem(RecordedExchange ex, int index, Set<String> issuedTokens) {
+        Map<String, Object> request = request(ex, issuedTokens);
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("name", "Recorded during test");
@@ -93,7 +124,7 @@ public final class PostmanCollectionBuilder {
         response.put("status", reason(ex.status()));
         response.put("code", ex.status());
         response.put("_postman_previewlanguage", isJson(ex.responseContentType()) ? "json" : "text");
-        response.put("header", headerList(ex.responseHeaders(), false));
+        response.put("header", headerList(ex.responseHeaders(), false, Set.of()));
         response.put("body", bodyText(ex.responseBody(), ex.responseContentType()));
 
         Map<String, Object> item = new LinkedHashMap<>();
@@ -106,10 +137,10 @@ public final class PostmanCollectionBuilder {
         return item;
     }
 
-    static Map<String, Object> request(RecordedExchange ex) {
+    static Map<String, Object> request(RecordedExchange ex, Set<String> issuedTokens) {
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("method", ex.method());
-        request.put("header", headerList(ex.requestHeaders(), true));
+        request.put("header", headerList(ex.requestHeaders(), true, issuedTokens));
         if (ex.requestBody() != null && ex.requestBody().length > 0) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("mode", "raw");
@@ -140,7 +171,8 @@ public final class PostmanCollectionBuilder {
         return url;
     }
 
-    private static List<Object> headerList(List<Map.Entry<String, String>> headers, boolean isRequest) {
+    private static List<Object> headerList(List<Map.Entry<String, String>> headers, boolean isRequest,
+                                           Set<String> issuedTokens) {
         List<Object> result = new ArrayList<>();
         for (Map.Entry<String, String> h : headers) {
             String name = h.getKey().toLowerCase(Locale.ROOT);
@@ -148,7 +180,8 @@ public final class PostmanCollectionBuilder {
                 continue;
             }
             String value = h.getValue();
-            if (name.equals("authorization") && value.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            if (name.equals("authorization") && value.regionMatches(true, 0, "Bearer ", 0, 7)
+                    && issuedTokens.contains(value.substring(7).trim())) {
                 value = "Bearer {{" + TOKEN_VARIABLE + "}}";
             }
             result.add(Map.of("key", h.getKey(), "value", value));

@@ -2,7 +2,9 @@ package ai.firefly.secrets;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import java.nio.file.Path;
@@ -43,6 +45,37 @@ class EncryptedPropertiesEnvironmentPostProcessorTest {
         assertThat(env.getProperty("b.plain")).isEqualTo("kept");
         assertThat(env.getPropertySources().get(EncryptedPropertiesEnvironmentPostProcessor.SOURCE_NAME)
                 .containsProperty("b.plain")).isFalse();
+    }
+
+    private static StandardEnvironment envWithSystemVars(Map<String, Object> systemEnv, Map<String, Object> yaml) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("yaml", yaml));
+        env.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", systemEnv));
+        ConfigurationPropertySources.attach(env);
+        return env;
+    }
+
+    @Test
+    void plaintextEnvVarOverrideBeatsEncryptedYamlWithoutNeedingKey() {
+        StandardEnvironment env = envWithSystemVars(
+                Map.of("FIREFLY_SECURITY_JWT_SECRET", "plain-from-env"),
+                Map.of("firefly.security.jwt.secret", CIPHER.encrypt("from-yaml")));
+
+        processor(null).postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("firefly.security.jwt.secret")).isEqualTo("plain-from-env");
+    }
+
+    @Test
+    void encryptedEnvVarIsDecryptedAndBindsToDottedName() {
+        StandardEnvironment env = envWithSystemVars(
+                Map.of("FIREFLY_SECURITY_JWT_SECRET", CIPHER.encrypt("from-env")),
+                Map.of("firefly.security.jwt.secret", CIPHER.encrypt("from-yaml")));
+
+        processor(KEY).postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("firefly.security.jwt.secret")).isEqualTo("from-env");
+        assertThat(env.getProperty("FIREFLY_SECURITY_JWT_SECRET")).isEqualTo("from-env");
     }
 
     @Test
