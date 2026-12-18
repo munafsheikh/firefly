@@ -20,11 +20,14 @@ class SecretsCliTest {
     }
 
     private static Result run(String stdin, MasterKeyResolver keys, String... args) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = SecretsCli.run(args, new BufferedReader(new StringReader(stdin)),
-                new PrintStream(out, true), new PrintStream(err, true), keys);
-        return new Result(code, out.toString().trim(), err.toString().trim());
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream();
+             ByteArrayOutputStream err = new ByteArrayOutputStream();
+             BufferedReader in = new BufferedReader(new StringReader(stdin));
+             PrintStream outStream = new PrintStream(out, true);
+             PrintStream errStream = new PrintStream(err, true)) {
+            int code = SecretsCli.run(args, in, outStream, errStream, keys);
+            return new Result(code, out.toString().trim(), err.toString().trim());
+        }
     }
 
     @Test

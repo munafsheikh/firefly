@@ -20,8 +20,10 @@ public final class SecretsCli {
     }
 
     public static void main(String[] args) throws IOException {
-        int code = run(args, new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
-                System.out, System.err, MasterKeyResolver.fromSystem());
+        int code;
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+            code = run(args, in, System.out, System.err, MasterKeyResolver.fromSystem());
+        }
         if (code != 0) {
             System.exit(code);
         }
