@@ -1,5 +1,7 @@
 package ai.firefly.theme;
 
+import ai.firefly.logging.Logged;
+import io.micrometer.core.annotation.Timed;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +16,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/theme")
 @RequiredArgsConstructor
+@Timed(value = "firefly.api.theme", description = "Theme REST API latency", histogram = true)
 public class ThemeController {
 
     private final ThemeManager themeManager;
@@ -27,6 +30,7 @@ public class ThemeController {
         ));
     }
 
+    @Logged
     @PostMapping("/{id}")
     public ResponseEntity<?> activate(@PathVariable String id) {
         try {

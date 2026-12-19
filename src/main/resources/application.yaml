@@ -5,3 +5,52 @@ spring:
     cache: false
 server:
   port: 17922
+
+# All application logging is JSON (Spring Boot structured logging, Logstash layout).
+# MDC (requestId, logged.invocationId, logged.method) and SLF4J key/values become top-level fields.
+logging:
+  structured:
+    format:
+      console: logstash
+      file: logstash
+
+# Metrics & observability. @Timed/@Observed are honoured on any bean; http.server.requests is
+# recorded for every endpoint. /actuator/prometheus is the scrape target (JWT-protected by default).
+management:
+  observations:
+    annotations:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+firefly:
+  security:
+    enabled: true
+    # Any of these may be ENC(...) — see README "Encrypted secrets".
+    jwt:
+      secret: ${FIREFLY_JWT_SECRET:}
+      issuer: firefly
+      ttl: 1h
+    # Paths requiring a JWT. Add "/api/**" to lock down every API (plugin UIs then need a token).
+    protected-paths:
+      - /actuator/**
+      - /api/secrets/**
+      - /api/auth/me
+    admin-paths:
+      - /api/secrets/**
+    # users:
+    #   - username: admin
+    #     password: "{bcrypt}$2a$10$..."   # or ENC(...) of the bcrypt string
+    #     roles: [ADMIN, USER]

@@ -267,8 +267,54 @@ firefly:
 | `GET /terminal` | Web terminal UI (xterm.js + pty4j) with TUI (TamboUI) |
 | `GET /swagger-ui.html` | OpenAPI/Swagger interactive API documentation |
 | `GET /v3/api-docs` | OpenAPI specification (JSON) |
-| `GET /actuator` | Spring Boot Actuator endpoints (if plugin loaded) |
+| `GET /actuator/health` | Health (public) |
+| `GET /actuator/metrics`, `/actuator/prometheus` | Metrics, Prometheus scrape (JWT) |
+| `POST /api/auth/token` | Exchange username/password for a JWT |
+| `GET /api/auth/me` | Identity behind the presented JWT |
+| `POST /api/secrets/encrypt` | Produce an `ENC(...)` value (JWT, ADMIN) |
 | `WS /ws/terminal` | WebSocket bridge for terminal PTY |
+
+## Logging, Metrics, Auth and Secrets
+
+**JSON logging.** All console/file logging is structured JSON (Logstash layout). Every request
+carries an `X-Request-Id` (inbound reused if well-formed) that appears as `requestId` on each log line.
+
+**`@Logged`** (`ai.firefly.logging`) on a method or class logs `method.entry` (args), keeps
+`logged.invocationId`/`logged.method` on the MDC during the call, then `method.exit` (result,
+`durationMs`) or `method.error`. Arguments named like `password`/`secret`/`token`/`key` are masked.
+
+```java
+@Logged(level = Level.DEBUG, logResult = false)
+public Report build(String id) { ... }
+```
+
+**Metrics.** `@Timed` is honoured on any bean (`management.observations.annotations.enabled`);
+core controllers are timed (`firefly.api.*`, `firefly.page.*`) and every endpoint gets
+`http.server.requests`. Scrape `/actuator/prometheus` with a bearer token.
+
+**JWT auth.** `POST /api/auth/token {"username","password"}` → `{"access_token","token_type","expires_in"}`.
+Send `Authorization: Bearer <token>` to paths in `firefly.security.protected-paths`
+(default `/actuator/**` except health/info, `/api/secrets/**`, `/api/auth/me`). The dashboard and
+plugin UIs stay open; add `/api/**` to lock every API down. Users come from `firefly.security.users`
+(`{bcrypt}` passwords); with none configured an `admin` user is generated and its password logged once.
+Set `FIREFLY_JWT_SECRET` (≥32 bytes) or tokens die on restart.
+
+**Encrypted secrets.** Any property may be `ENC(...)` (AES-256-GCM); it is decrypted at startup
+with the master key from `FIREFLY_MASTER_KEY` (base64, 32 bytes), `FIREFLY_MASTER_KEY_FILE`, or
+`~/.firefly/master.key`. Startup fails if an `ENC(...)` value can't be decrypted.
+
+```bash
+CLI="java -Dloader.main=ai.firefly.secrets.SecretsCli -jar target/firefly-*.jar"
+export FIREFLY_MASTER_KEY=$($CLI generate-key)
+printf '%s' 'my-ado-pat' | $CLI encrypt      # -> ENC(v1:...)
+# application.yaml / env:  firefly.plugin.ado.pat: ENC(v1:...)
+```
+
+**Postman collections from tests.** Annotate a test class with `@PostmanTests`; each `@Test` becomes a
+folder under its suite with every HTTP call it made (full `{{baseUrl}}` URL, headers, JSON body,
+recorded response) and `pm.test` assertions for the status, content type and JSON fields observed.
+Output: `target/postman/<Suite>.postman_collection.json` and `target/postman/firefly.postman_collection.json`.
+Replay: `newman run target/postman/firefly.postman_collection.json --env-var baseUrl=http://localhost:17922`.
 
 ## Dashboard Info Panel
 

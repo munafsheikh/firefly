@@ -1,5 +1,7 @@
 package ai.firefly.theme;
 
+import ai.firefly.testdoc.postman.PostmanRecordingFilter;
+import ai.firefly.testdoc.postman.PostmanTests;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
+@PostmanTests(suite = "Theme API")
 @ExtendWith(MockitoExtension.class)
 class ThemeControllerTest {
 
@@ -32,7 +35,7 @@ class ThemeControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = standaloneSetup(controller).build();
+        mockMvc = standaloneSetup(controller).addFilters(new PostmanRecordingFilter()).build();
     }
 
     @Test

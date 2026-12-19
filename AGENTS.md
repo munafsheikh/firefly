@@ -51,7 +51,7 @@ scripts/mvn.sh -B test -Dtest=FireflyApplicationTests#contextLoads
 scripts/quality.sh coverage                               # JaCoCo across all modules (uses mvn.sh)
 scripts/run-app.sh start --plugins && scripts/run-app.sh stop   # run the built jar in the JRE image
 ```
-The Maven repository and Playwright browsers are cached in `~/.m2` (override with `FIREFLY_M2_DIR`). Behind a TLS-intercepting proxy, set `FIREFLY_IMAGE_BUILD_ARGS="--build-arg https_proxy=... --secret id=ca,src=ca.crt"` (the CA is removed again within the same layer) and `FIREFLY_DOCKER_ARGS` for runtime proxy variables. `FIREFLY_LOCAL=1` runs the host's `mvn` instead (unsupported escape hatch).
+`.mvn/maven.config` raises Maven's download retries (10 attempts, backing off from 10 s; HTTP 429/503 are retried) so the parallel CI plugin matrix rides out Maven Central rate limits. It applies to the app and to every plugin, since Maven finds `.mvn/` by walking up from the module. The Maven repository and Playwright browsers are cached in `~/.m2` (override with `FIREFLY_M2_DIR`). Behind a TLS-intercepting proxy, set `FIREFLY_IMAGE_BUILD_ARGS="--build-arg https_proxy=... --secret id=ca,src=ca.crt"` (the CA is removed again within the same layer) and `FIREFLY_DOCKER_ARGS` for runtime proxy variables. `FIREFLY_LOCAL=1` runs the host's `mvn` instead (unsupported escape hatch).
 
 ### Docker Compose — build / run / test
 ```bash
@@ -324,6 +324,35 @@ The TUI runs in your browser via xterm.js connected to the server-side `cli-plug
 - **Output**: `target/test-screenshots/<TestClass>/<testMethod>__<PASS|FAIL>__<path>.png` — a build artifact (`target/` is gitignored), not committed.
 - **Failure handling**: any Playwright problem (Chromium not installed, no network for the first download, etc.) is caught and logged as a warning; it never fails a test. The extension disables itself for the rest of the run after the first such failure rather than spamming logs.
 - **Browser provisioning**: `Playwright.create()` lazily installs browsers on first use if its cache (`~/.cache/ms-playwright`) is empty — and it installs Chromium, Firefox, *and* WebKit even though this extension only launches Chromium, so the first run needs network access to all three CDNs. Pre-install just Chromium once to skip that: `./mvnw exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.classpathScope=test -Dexec.args="install chromium"`, then set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` so later runs never attempt the Firefox/WebKit downloads. Without either step the extension still degrades safely (see failure handling above) — it just retries the full three-browser install attempt every run until one succeeds. See `DashboardScreenshotTests` (`src/test/java/ai/firefly/dashboard/`) for a working example against the dashboard and Swagger UI.
+
+---
+
+## Postman Collections from Tests
+
+`@PostmanTests` (`src/test/java/ai/firefly/testdoc/postman/`) on a test class turns each `@Test` into a
+Postman v2.1 folder (suite → test → requests). `PostmanCollectionExtension` is auto-detected like the
+screenshot extension; `PostmanContextCustomizerFactory` (`src/test/resources/META-INF/spring.factories`)
+adds `PostmanRecordingFilter` first in the chain of every Spring web test context, so `@SpringBootTest`
+(any web environment) needs no wiring. Standalone MockMvc must add `.addFilters(new PostmanRecordingFilter())`.
+
+- **Captured**: method, `{{baseUrl}}` URL + query, request headers (transport noise dropped, bearer tokens
+  replaced by `{{accessToken}}`), pretty JSON request body, the response as a saved example.
+- **Assertions**: `pm.test` for status, content type and every JSON leaf (≤25) the test observed; volatile
+  fields (`*token`, `*secret`, `*_at`, `id`, timestamps…) are asserted by type. A response carrying
+  `access_token` sets the `accessToken` collection variable so later requests replay authenticated.
+- **Output**: `target/postman/<Suite>.postman_collection.json` + run-wide `firefly.postman_collection.json`.
+- **Limits**: assumes sequential tests (global recorder, because `RANDOM_PORT` serves on other threads);
+  assertions come from observed responses, not from introspecting JUnit/MockMvc matchers.
+
+---
+
+## Logging, Observability, Security, Secrets (core)
+
+- **JSON logging**: `logging.structured.format.{console,file}=logstash`. MDC and SLF4J key/values become top-level JSON fields. `RequestIdFilter` sets/echoes `X-Request-Id` → MDC `requestId`.
+- **`@Logged`** (`ai.firefly.logging`): `LoggedAspect` logs `method.entry` / `method.exit` / `method.error` with `durationMs`; MDC `logged.invocationId` + `logged.method` during the call; sensitive-named args masked. Give records holding secrets a masking `toString()` (see `AuthController.TokenRequest`).
+- **Metrics**: actuator + Prometheus in core; `management.observations.annotations.enabled=true` makes `@Timed`/`@Observed` work on any bean. Core controllers carry `@Timed("firefly.api.*" / "firefly.page.*")`. Tests asserting on `/actuator/prometheus` need `@AutoConfigureMetrics` (Boot disables export in tests).
+- **JWT** (`ai.firefly.security`): stateless HS256 via Spring Security OAuth2 resource server. `firefly.security.{enabled,protected-paths,admin-paths,jwt.secret,jwt.issuer,jwt.ttl,users}`. Only `ROLE_*` authorities go into the token's `roles` claim (Security 7 adds `FACTOR_*` per login). CSRF is disabled because nothing trusts cookies/sessions. The `/ws/terminal` WebSocket is **not** behind JWT yet.
+- **Secrets** (`ai.firefly.secrets`): `EncryptedPropertiesEnvironmentPostProcessor` (registered in `META-INF/spring.factories`) decrypts the winning `ENC(v1:...)` value of every property (AES-256-GCM) into a top-precedence source; master key from `FIREFLY_MASTER_KEY` → `FIREFLY_MASTER_KEY_FILE` → `~/.firefly/master.key`. `SecretsCli` (`generate-key|encrypt|decrypt`, value on stdin) via `-Dloader.main=ai.firefly.secrets.SecretsCli`. `POST /api/secrets/encrypt` is ADMIN-only; there is no decrypt endpoint.
 
 ---
 
