@@ -51,7 +51,7 @@ scripts/mvn.sh -B test -Dtest=FireflyApplicationTests#contextLoads
 scripts/quality.sh coverage                               # JaCoCo across all modules (uses mvn.sh)
 scripts/run-app.sh start --plugins && scripts/run-app.sh stop   # run the built jar in the JRE image
 ```
-The Maven repository and Playwright browsers are cached in `~/.m2` (override with `FIREFLY_M2_DIR`). Behind a TLS-intercepting proxy, set `FIREFLY_IMAGE_BUILD_ARGS="--build-arg https_proxy=... --secret id=ca,src=ca.crt"` (the CA is removed again within the same layer) and `FIREFLY_DOCKER_ARGS` for runtime proxy variables. `FIREFLY_LOCAL=1` runs the host's `mvn` instead (unsupported escape hatch).
+`.mvn/maven.config` raises Maven's download retries (10 attempts, backing off from 10 s; HTTP 429/503 are retried) so the parallel CI plugin matrix rides out Maven Central rate limits. It applies to the app and to every plugin, since Maven finds `.mvn/` by walking up from the module. The Maven repository and Playwright browsers are cached in `~/.m2` (override with `FIREFLY_M2_DIR`). Behind a TLS-intercepting proxy, set `FIREFLY_IMAGE_BUILD_ARGS="--build-arg https_proxy=... --secret id=ca,src=ca.crt"` (the CA is removed again within the same layer) and `FIREFLY_DOCKER_ARGS` for runtime proxy variables. `FIREFLY_LOCAL=1` runs the host's `mvn` instead (unsupported escape hatch).
 
 ### Docker Compose — build / run / test
 ```bash
