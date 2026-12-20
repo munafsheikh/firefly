@@ -61,6 +61,7 @@ jobs:
           runtime-image: ${{ env.LLM_RUNTIME_IMAGE }}
           pull-models: ${{ env.LLM_MODEL }}
           model: ${{ env.LLM_MODEL }}
+          classify: 'true'
           comment: 'false'
           enforce: 'false'
 
