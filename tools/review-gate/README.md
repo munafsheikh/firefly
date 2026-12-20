@@ -2,11 +2,12 @@
 
 Reviews are performed by [ai-code-reviewers](https://github.com/munafsheikh/ai-code-reviewers)
 (rules + local model, no external API), pinned to
-[v0.2.0](https://github.com/munafsheikh/ai-code-reviewers/tree/v0.2.0) by commit SHA. This directory holds only the local wrapper.
+[v0.13.0](https://github.com/munafsheikh/ai-code-reviewers/tree/v0.13.0) by commit SHA. This directory holds only the local wrapper.
 
 - CI: `.github/workflows/review-gate.yml` (uses the platform's GitHub action): deterministic rules plus a
   local SLM (Ollama + `qwen2.5-coder:1.5b` on the CPU runner). Override with repository variables
-  `LLM_RUNTIME_IMAGE`, `LLM_MODEL`, or `LLM_PROFILE` (`offline` = rules only).
+  `LLM_RUNTIME_IMAGE`, `LLM_MODEL`, or `LLM_PROFILE` (`offline` = rules only). The classifier stage
+  (`classify: 'true'`) sends each file only to the skills its category needs; security is always reviewed.
 - Local / pre-commit: `git diff --cached | tools/review-gate/review-gate.sh`
   - `ACR_PROFILE=legacy LLM_MODEL=qwen2.5-coder:1.5b` reproduces the former ReviewGate.java output and exit codes.
   - `ACR_HOME=/path/to/ai-code-reviewers` runs from a local checkout instead of the container image.

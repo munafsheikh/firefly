@@ -52,7 +52,7 @@ jobs:
 
       - name: Review through the SLM
         id: acr
-        uses: munafsheikh/ai-code-reviewers/integrations/github@86afbf7d68c2fc2ac642aa0c85d33d3eebbceb4e # v0.2.0
+        uses: munafsheikh/ai-code-reviewers/integrations/github@88ce269e18cac53c10b2d9a3851d7acd16055dc6 # v0.13.0
         with:
           base-ref: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
           paths: 'review-e2e/*.java'
