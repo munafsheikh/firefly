@@ -41,7 +41,7 @@ The project supports both JVM execution and GraalVM native-image compilation.
 
 ## Build Commands
 
-**Every build and test runs in Docker — locally and in CI.** The host needs only Docker; never call a bare `mvnw`/`mvn`/`java`. The build image is `.docker/maven/Dockerfile` (JDK 25 + Maven + the OS libraries Playwright's Chromium needs, on Ubuntu 24.04), pinned by digest and tagged by a hash of its Dockerfile. `scripts/mvn.sh` builds it on first use and runs Maven inside it; the GitHub workflows, `scripts/quality.sh` and the Compose `build` profile all use the same image. The runtime image is `eclipse-temurin:25-jre` (pinned).
+**Every build and test runs in Docker through the scripts in `scripts/` — locally and in CI.** The host needs only Docker; never call a bare `mvnw`/`mvn`/`java`, even if a host JDK is installed (e.g. via asdf). Use `scripts/mvn.sh` for any Maven goal, `scripts/build.sh` / `scripts/run.sh` for the whole project, `scripts/run-app.sh` to run a built jar, and `scripts/quality.sh` for coverage and mutation runs. The build image is `.docker/maven/Dockerfile` (JDK 25 + Maven + the OS libraries Playwright's Chromium needs, on Ubuntu 24.04), pinned by digest and tagged by a hash of its Dockerfile. `scripts/mvn.sh` builds it on first use and runs Maven inside it; the GitHub workflows, `scripts/quality.sh` and the Compose `build` profile all use the same image. The runtime image is `eclipse-temurin:25-jre` (pinned).
 
 ### Docker-first Maven — `scripts/mvn.sh`
 ```bash
@@ -49,7 +49,10 @@ scripts/mvn.sh -B -V clean verify                         # core app: build, tes
 scripts/mvn.sh -C plugins/cli-plugin -B clean verify      # any plugin
 scripts/mvn.sh -B test -Dtest=FireflyApplicationTests#contextLoads
 scripts/quality.sh coverage                               # JaCoCo across all modules (uses mvn.sh)
+scripts/quality.sh mutation                               # PIT across modules with tests (uses mvn.sh)
 scripts/run-app.sh start --plugins && scripts/run-app.sh stop   # run the built jar in the JRE image
+scripts/build.sh                                          # core app + all plugins via Compose, stage plugin JARs
+scripts/run.sh                                            # build if needed, then `docker compose up app --build`
 ```
 `.mvn/maven.config` raises Maven's download retries (10 attempts, backing off from 10 s; HTTP 429/503 are retried) so the parallel CI plugin matrix rides out Maven Central rate limits. It applies to the app and to every plugin, since Maven finds `.mvn/` by walking up from the module. The Maven repository and Playwright browsers are cached in `~/.m2` (override with `FIREFLY_M2_DIR`). Behind a TLS-intercepting proxy, set `FIREFLY_IMAGE_BUILD_ARGS="--build-arg https_proxy=... --secret id=ca,src=ca.crt"` (the CA is removed again within the same layer) and `FIREFLY_DOCKER_ARGS` for runtime proxy variables. `FIREFLY_LOCAL=1` runs the host's `mvn` instead (unsupported escape hatch).
 
@@ -61,30 +64,14 @@ docker compose --profile build run --rm app-build
 # Build all plugins
 docker compose --profile build run --rm plugin-build
 
-# Run a single test
-docker compose --profile build run --rm app-build ./mvnw test -Dtest=FireflyApplicationTests#contextLoads
-
 # Run the app (builds from `.docker/java/Dockerfile`, exposes port 17922)
 docker compose up app --build
 ```
 
-See [Local Pipeline Stages](#local-pipeline-stages-docker-compose) below for the full profile table.
+Run a single test with `scripts/mvn.sh -B test -Dtest=FireflyApplicationTests#contextLoads` (above). See [Local Pipeline Stages](#local-pipeline-stages-docker-compose) below for the full profile table.
 
-### Maven (JVM) — host toolchain, unsupported (use `scripts/mvn.sh`)
-```bash
-./mvnw clean install
-java -jar target/firefly-*.jar
-```
-
-### Maven (Native Image) — local alternative
-Requires GraalVM CE 25.0.2 (`asdf install` picks this up automatically via `.tool-versions`; make sure `JAVA_HOME` points at the GraalVM install, not just `PATH` — Maven reads `JAVA_HOME` first):
-```bash
-JAVA_HOME=$(asdf where java) ./mvnw clean -Pnative native:compile -DskipTests
-./target/firefly
-```
-
-### Docker — native image build (any platform running Docker)
-No local GraalVM install needed; builds inside `ghcr.io/graalvm/native-image-community:25` (toolchain packages installed at container start):
+### Native image build
+Always through Docker — no local GraalVM install needed; builds inside `ghcr.io/graalvm/native-image-community:25` (toolchain packages installed at container start):
 ```bash
 docker compose --profile native run --rm native-build
 ./target/firefly
@@ -124,7 +111,9 @@ The `compose.yaml` mirrors the GitHub Actions pipeline stages so they can be run
 The root pom's `exec-maven-plugin` execution prepends a `#!/bin/sh` launcher to the repackaged jar after `spring-boot:repackage` runs, so `target/firefly-<version>.jar` is directly runnable (`./target/firefly-<version>.jar`) instead of requiring `java -jar`. Spring Boot 4 dropped its own built-in "fully executable jar" feature (the old `<executable>true</executable>` config is a no-op now), so this replicates it manually. Same caveat the original feature had: relies on zip readers that seek the end-of-central-directory record from EOF (true for `java`, `unzip`, `jar`) rather than requiring the archive to start at offset 0 — works on Linux/macOS, not guaranteed for every zip tool.
 
 #### Releases (maven-release-plugin)
-Each of the 5 Maven projects in this repo (root `firefly`, `ado-plugin`, `actuator-plugin`, `cli-plugin`, `mcp-registry-plugin`) is independently releasable — they're separate artifacts, not reactor modules, so version/tag per project:
+Each of the 5 Maven projects in this repo (root `firefly`, `ado-plugin`, `actuator-plugin`, `cli-plugin`, `mcp-registry-plugin`) is independently releasable — they're separate artifacts, not reactor modules, so version/tag per project.
+
+Releasing is the one step that still runs on the host toolchain: `release:prepare` commits and tags with your git identity, which the build container does not have. Run a full `scripts/mvn.sh -B clean verify` for the module first.
 
 ```bash
 # Root app (tag: v<version>)
@@ -174,12 +163,12 @@ For a **local** `mvn deploy` (outside CI), add a `<server>` entry to `~/.m2/sett
 ./scripts/check-plugin-completeness.sh
 
 # App: build + coverage gate, then mutation gate
-docker compose --profile build run --rm app-build ./mvnw clean verify
-docker compose --profile build run --rm app-build ./mvnw org.pitest:pitest-maven:mutationCoverage
+scripts/mvn.sh -B clean verify
+scripts/mvn.sh -B org.pitest:pitest-maven:mutationCoverage
 
 # One plugin: build + coverage gate, then mutation gate
-docker compose --profile build run --rm app-build sh -c "cd plugins/ado-plugin && mvn clean verify"
-docker compose --profile build run --rm app-build sh -c "cd plugins/ado-plugin && mvn org.pitest:pitest-maven:mutationCoverage"
+scripts/mvn.sh -C plugins/ado-plugin -B clean verify
+scripts/mvn.sh -C plugins/ado-plugin -B org.pitest:pitest-maven:mutationCoverage
 ```
 
 Coverage/mutation HTML reports land at `target/site/jacoco/index.html` and `target/pit-reports/index.html` (per module) and are uploaded as CI artifacts on every run.
@@ -323,7 +312,7 @@ The TUI runs in your browser via xterm.js connected to the server-side `cli-plug
 - **When**: after every applicable test, pass or fail — output file names are suffixed `PASS`/`FAIL`.
 - **Output**: `target/test-screenshots/<TestClass>/<testMethod>__<PASS|FAIL>__<path>.png` — a build artifact (`target/` is gitignored), not committed.
 - **Failure handling**: any Playwright problem (Chromium not installed, no network for the first download, etc.) is caught and logged as a warning; it never fails a test. The extension disables itself for the rest of the run after the first such failure rather than spamming logs.
-- **Browser provisioning**: `Playwright.create()` lazily installs browsers on first use if its cache (`~/.cache/ms-playwright`) is empty — and it installs Chromium, Firefox, *and* WebKit even though this extension only launches Chromium, so the first run needs network access to all three CDNs. Pre-install just Chromium once to skip that: `./mvnw exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.classpathScope=test -Dexec.args="install chromium"`, then set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` so later runs never attempt the Firefox/WebKit downloads. Without either step the extension still degrades safely (see failure handling above) — it just retries the full three-browser install attempt every run until one succeeds. See `DashboardScreenshotTests` (`src/test/java/ai/firefly/dashboard/`) for a working example against the dashboard and Swagger UI.
+- **Browser provisioning**: `Playwright.create()` lazily installs browsers on first use if its cache (`~/.cache/ms-playwright`) is empty — and it installs Chromium, Firefox, *and* WebKit even though this extension only launches Chromium, so the first run needs network access to all three CDNs. Pre-install just Chromium once to skip that: `scripts/mvn.sh exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.classpathScope=test -Dexec.args="install chromium"`, then set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` so later runs never attempt the Firefox/WebKit downloads. Without either step the extension still degrades safely (see failure handling above) — it just retries the full three-browser install attempt every run until one succeeds. See `DashboardScreenshotTests` (`src/test/java/ai/firefly/dashboard/`) for a working example against the dashboard and Swagger UI.
 
 ---
 
@@ -390,15 +379,15 @@ Firefly supports runtime plugin loading via Spring Boot's `PropertiesLauncher`. 
 
 ### CLI Plugin (`plugins/cli-plugin/`)
 
-- **Build**: `cd plugins/cli-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/cli-plugin -B clean package`
 - **Install**: `cp target/cli-plugin-1.0.0.jar ../../plugins/`
 - **Nature**: Standalone executable fat JAR (not a Spring Boot auto-config plugin)
-- **Launch**: `java -jar plugins/cli-plugin-1.0.0.jar`
+- **Launch**: open the web terminal at `http://localhost:17922/terminal` with the app running (`scripts/run-app.sh start --plugins` or `docker compose up app --build`)
 - **Web terminal integration**: The terminal service auto-detects `cli-plugin*.jar` in the plugins directory and launches it automatically
 
 ### Actuator Plugin (`plugins/actuator-plugin/`)
 
-- **Build**: `cd plugins/actuator-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/actuator-plugin -B clean package`
 - **Install**: `cp target/actuator-plugin-1.0.0.jar ../../plugins/`
 - **Properties prefix**: `firefly.plugin.actuator.*`
 - **Auto-config**: `ActuatorPluginAutoConfiguration` registers via `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`
@@ -406,7 +395,7 @@ Firefly supports runtime plugin loading via Spring Boot's `PropertiesLauncher`. 
 
 ### Azure DevOps Plugin (`plugins/ado-plugin/`)
 
-- **Build**: `cd plugins/ado-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/ado-plugin -B clean package`
 - **Install**: `cp target/ado-plugin-1.0.0.jar ../../plugins/`
 - **Config**: `plugins/ado-plugin.yaml` or env vars (`ADO_ORG`, `ADO_PROJECT`, `ADO_PAT`)
 - **Properties prefix**: `firefly.plugin.ado.*`
@@ -417,7 +406,7 @@ Firefly supports runtime plugin loading via Spring Boot's `PropertiesLauncher`. 
 
 Registers external MCP servers, and groups plugin-contributed skills/MCP-server definitions into a tree.
 
-- **Build**: `cd plugins/mcp-registry-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/mcp-registry-plugin -B clean package`
 - **Install**: `cp target/mcp-registry-plugin-1.0.1-SNAPSHOT.jar ../../plugins/`
 - **Properties prefix**: `firefly.plugin.mcp-registry.*`
 - **Storage**: JSON file-based registry (persisted to disk, path via `firefly.plugin.mcp-registry.store-path`)
@@ -446,7 +435,7 @@ Core-owned (`src/main/java/ai/firefly/theme/`), not a plugin — discovers **the
 
 A minimal example theme plugin proving the shape above — no Java code at all.
 
-- **Build**: `cd plugins/midnight-theme-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/midnight-theme-plugin -B clean package`
 - **Install**: `cp target/midnight-theme-plugin-1.0.0-SNAPSHOT.jar ../../plugins/`
 - **Contents**: `META-INF/plugin.properties` (id `midnight-theme`) + `META-INF/firefly/theme.css` overriding the palette to a dark scheme
 
@@ -454,7 +443,7 @@ A minimal example theme plugin proving the shape above — no Java code at all.
 
 Bundles the PlantUML library and renders diagram source to an image, so diagrams (like the roadmap Gantt chart above) can be authored/previewed without an external PlantUML install.
 
-- **Build**: `cd plugins/plantuml-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/plantuml-plugin -B clean package`
 - **Install**: `cp target/plantuml-plugin-1.0.0-SNAPSHOT.jar ../../plugins/`
 - **Properties prefix**: `firefly.plugin.plantuml.*` (`enabled`, `renderTimeoutSeconds` default 10, `maxSourceLength` default 20000)
 - **Auto-config**: `PlantumlPluginAutoConfiguration`
@@ -465,7 +454,7 @@ Bundles the PlantUML library and renders diagram source to an image, so diagrams
 
 Fully functional Markdown file editor, scoped to a configured root directory.
 
-- **Build**: `cd plugins/markdown-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/markdown-plugin -B clean package`
 - **Install**: `cp target/markdown-plugin-1.0.0-SNAPSHOT.jar ../../plugins/`
 - **Properties prefix**: `firefly.plugin.markdown.*` (`enabled`, `rootDir` default `~/.firefly/markdown`, auto-created)
 - **Auto-config**: `MarkdownPluginAutoConfiguration`
@@ -477,7 +466,7 @@ Fully functional Markdown file editor, scoped to a configured root directory.
 
 A modern take on the 80s-style terminal browser (lynx/w3m): rather than degrading to text/ANSI art the way real ttys must, this drives a real headless Chromium instance (Playwright) server-side with full JS/CSS execution and serves the rendered page as an actual PNG screenshot to a normal web page — genuine image/CSS/JS-rendered browsing, not an approximation. A scoped-down single-shared-page MVP, not a full remote-desktop protocol.
 
-- **Build**: `cd plugins/webtui-plugin && mvn clean package`
+- **Build**: `scripts/mvn.sh -C plugins/webtui-plugin -B clean package`
 - **Install**: `cp target/webtui-plugin-1.0.0-SNAPSHOT.jar ../../plugins/`
 - **Properties prefix**: `firefly.plugin.webtui.*` (`enabled`, `homepage` default `https://example.com`, `viewportWidth`/`viewportHeight` default 1280x800, `navigationTimeoutSeconds` default 15)
 - **Auto-config**: `WebtuiPluginAutoConfiguration` — additionally gated by `@ConditionalOnClass(Playwright.class)`, mirroring how `ai.firefly.terminal.TerminalAutoConfiguration` only activates when `pty4j` is on the classpath

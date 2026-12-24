@@ -10,30 +10,37 @@ See `AGENTS.md` for full roadmap, CI/Docker Compose profile mapping, and per-plu
 
 ## Commands
 
-**Build, run, and test through Docker Compose — that's the supported workflow in this repo.** The host JVM/Maven setup is not guaranteed to match the project's Java 25 toolchain; Compose builds inside `maven:3-eclipse-temurin-25` and runs inside `eclipse-temurin:25-jre`, so don't rely on a bare local `./mvnw`/`java` unless you've separately confirmed the host has a matching JDK.
+**Build, test and run only through Docker, using the scripts in `scripts/`.** The host needs only Docker. Never call a bare `./mvnw`, `mvn` or `java` on the host, even if a JDK is installed there (for example through asdf): it may not match the pinned toolchain, and results won't match CI. The scripts build and run inside the same pinned images that CI uses (`.docker/maven/Dockerfile` for builds, `eclipse-temurin:25-jre` for running).
 
 ```bash
-# Build the core app (mirrors CI "Build App"; runs unit tests as part of `mvn install`)
-docker compose --profile build run --rm app-build
+# Maven, any goal, any module (builds the image on first use)
+scripts/mvn.sh -B -V clean verify                                  # core app: build, tests, coverage gate
+scripts/mvn.sh -C plugins/ado-plugin -B clean verify               # one plugin
+scripts/mvn.sh -B test -Dtest=FireflyApplicationTests#contextLoads # single test
 
-# Build all plugins (mirrors CI "Build Plugins")
-docker compose --profile build run --rm plugin-build
-
-# Run a single test inside the build container
-docker compose --profile build run --rm app-build ./mvnw test -Dtest=FireflyApplicationTests#contextLoads
-
-# Run the core app (plugins/ mounted read-only, picked up by PropertiesLauncher)
-docker compose up app --build
-
-# Run with all plugins baked into the image + smoke-test dashboard/Swagger/Actuator/ADO/CLI together
-docker compose --profile showcase up app-all-plugins showcase --build
-
-# Run + verify (mirrors CI "Run App" / "Run App with Plugin")
-docker compose --profile verify up app verify
-docker compose --profile plugin up app verify-plugin
+# Whole project
+scripts/build.sh                     # core app + all plugins, then stage plugin JARs into plugins/
+scripts/run.sh                       # build if no plugin JARs are staged, then `docker compose up app --build`
+scripts/run-app.sh start --plugins   # run the built jar in the JRE image (localhost:17922); also logs | stop
+scripts/quality.sh coverage          # JaCoCo across every module
+scripts/quality.sh mutation          # PIT mutation testing
+scripts/check-plugin-completeness.sh # README / plugin.properties / tests per plugin
 ```
 
-Each plugin is its own Maven module under `plugins/<name>-plugin/`, built the same way as `plugin-build` does internally (`cd plugins/<name>-plugin && mvn clean package` inside the `maven:3-eclipse-temurin-25` container), then copied into the shared `plugins/` dir for the running app to pick up.
+Docker Compose profiles mirror the CI stages, and the scripts above call them where needed:
+
+```bash
+docker compose --profile build run --rm app-build                       # CI "Build App"
+docker compose --profile build run --rm plugin-build                    # CI "Build Plugins"
+docker compose --profile verify up app verify                           # CI "Run App"
+docker compose --profile plugin up app verify-plugin                    # CI "Run App with Plugin"
+docker compose --profile showcase up app-all-plugins showcase --build   # all plugins baked in, smoke-tested together
+docker compose --profile native run --rm native-build                   # GraalVM native image
+```
+
+Each plugin is its own Maven project under `plugins/<name>-plugin/`. Build one with `scripts/mvn.sh -C plugins/<name>-plugin -B clean package`, then copy its JAR into `plugins/` (`scripts/build.sh` does this for all of them) so the running app picks it up.
+
+`FIREFLY_LOCAL=1` makes `scripts/mvn.sh` use the host's `mvn`. That is an unsupported escape hatch, so don't use it unless the user asks.
 
 App listens on port **17922** (not Spring Boot's default 8080) — set in `application.yaml` and mirrored via `SERVER_PORT` in Docker Compose. Full profile-to-CI mapping is in `AGENTS.md`.
 
